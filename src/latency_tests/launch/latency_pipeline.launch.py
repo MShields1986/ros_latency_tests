@@ -12,6 +12,12 @@ Launch arguments (all overridable from the CLI):
     warmup_s                   seconds before publisher starts
     duration_s                 seconds before the launch shuts itself down
     output_dir                 directory (inside container) to write CSVs into
+    transport                  "rmw" (default; chain hop through the RMW) or "marshal" (chain hop as
+                               a Marshal message over Zenoh, see latency_tests_marshal); defaults to
+                               the LATENCY_TRANSPORT environment variable
+    marshal_read               marshal only: "inplace" (receivers use the message in place) or "copy"
+                               (receivers decode it into the rosidl C struct, like an RMW); defaults
+                               to the MARSHAL_READ environment variable
 """
 
 import datetime as _dt
@@ -24,7 +30,7 @@ from launch.actions import (
     Shutdown,
     TimerAction,
 )
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import ComposableNodeContainer
 from launch_ros.descriptions import ComposableNode
 
@@ -82,14 +88,24 @@ _TYPE_TAGS = {
 }
 
 
-def _plugin_names(message_type: str):
+def _plugin_names(message_type: str, transport: str = "rmw"):
     tag = _TYPE_TAGS.get(message_type)
     if tag is None:
         raise RuntimeError(
             f"Unsupported message_type '{message_type}'. "
             f"Supported: {sorted(_TYPE_TAGS.keys())}"
         )
+    if transport == "marshal":
+        return (
+            "latency_tests_marshal",
+            f"latency_tests_marshal::MarshalPublisher_{tag}",
+            f"latency_tests_marshal::MarshalForwarder_{tag}",
+            f"latency_tests_marshal::MarshalSubscriber_{tag}",
+        )
+    if transport != "rmw":
+        raise RuntimeError(f"Unsupported transport '{transport}' (rmw or marshal)")
     return (
+        "latency_tests",
         f"latency_tests::LatencyPublisher_{tag}",
         f"latency_tests::LatencyForwarder_{tag}",
         f"latency_tests::LatencySubscriber_{tag}",
@@ -112,6 +128,8 @@ def _build(context, *args, **kwargs):
     warmup_s     = float(LaunchConfiguration("warmup_s").perform(context))
     duration_s   = float(LaunchConfiguration("duration_s").perform(context))
     output_dir   = LaunchConfiguration("output_dir").perform(context)
+    transport    = LaunchConfiguration("transport").perform(context).strip().lower() or "rmw"
+    marshal_read = LaunchConfiguration("marshal_read").perform(context).strip().lower() or "inplace"
 
     if num_nodes < 2:
         raise RuntimeError("num_nodes must be >= 2 (publisher + subscriber)")
@@ -119,7 +137,10 @@ def _build(context, *args, **kwargs):
     if not pipeline_id:
         pipeline_id = _dt.datetime.now().strftime("run_%Y%m%d_%H%M%S")
 
-    pub_plugin, fwd_plugin, sub_plugin = _plugin_names(message_type)
+    chain_package, pub_plugin, fwd_plugin, sub_plugin = _plugin_names(message_type, transport)
+    if transport == "marshal" and use_intra_process_comms:
+        raise RuntimeError("use_intra_process_comms does not apply to transport:=marshal")
+    receiver_extra = {"marshal_read": marshal_read} if transport == "marshal" else {}
 
     common = {
         "pipeline_id": pipeline_id,
@@ -135,7 +156,7 @@ def _build(context, *args, **kwargs):
 
     # Publisher — node_index 0, output on /chain/hop_0
     nodes.append(ComposableNode(
-        package="latency_tests",
+        package=chain_package,
         plugin=pub_plugin,
         name="publisher",
         parameters=[{
@@ -151,7 +172,7 @@ def _build(context, *args, **kwargs):
     # Forwarders — node_index 1..num_nodes-2, each reading hop_{i-1} and writing hop_i
     for i in range(1, num_nodes - 1):
         nodes.append(ComposableNode(
-            package="latency_tests",
+            package=chain_package,
             plugin=fwd_plugin,
             name=f"forwarder_{i}",
             parameters=[{
@@ -159,6 +180,7 @@ def _build(context, *args, **kwargs):
                 "node_index": i,
                 "input_topic":  f"/chain/hop_{i-1}",
                 "output_topic": f"/chain/hop_{i}",
+                **receiver_extra,
             }],
             extra_arguments=chain_extra,
         ))
@@ -166,13 +188,14 @@ def _build(context, *args, **kwargs):
     # Subscriber — node_index num_nodes-1, final input is hop_{num_nodes-2}
     sub_index = num_nodes - 1
     nodes.append(ComposableNode(
-        package="latency_tests",
+        package=chain_package,
         plugin=sub_plugin,
         name="subscriber",
         parameters=[{
             **common,
             "node_index": sub_index,
             "input_topic": f"/chain/hop_{sub_index - 1}",
+            **receiver_extra,
         }],
         extra_arguments=chain_extra,
     ))
@@ -216,7 +239,9 @@ def _build(context, *args, **kwargs):
         LogInfo(msg=(
             f"[latency_pipeline] msg={message_type} nodes={num_nodes} "
             f"threads={num_threads} payload={payload_bytes}B rate={publish_rate_hz}Hz "
-            f"ipc={use_intra_process_comms} pipeline_id={pipeline_id}"
+            f"ipc={use_intra_process_comms} transport={transport}"
+            + (f" marshal_read={marshal_read}" if transport == "marshal" else "")
+            + f" pipeline_id={pipeline_id}"
         )),
         container,
         shutdown,
@@ -238,5 +263,9 @@ def generate_launch_description():
         DeclareLaunchArgument("warmup_s",         default_value="10.0"),
         DeclareLaunchArgument("duration_s",       default_value="600.0"),
         DeclareLaunchArgument("output_dir",       default_value="/data/results"),
+        DeclareLaunchArgument("transport",
+                              default_value=EnvironmentVariable("LATENCY_TRANSPORT", default_value="rmw")),
+        DeclareLaunchArgument("marshal_read",
+                              default_value=EnvironmentVariable("MARSHAL_READ", default_value="inplace")),
         OpaqueFunction(function=_build),
     ])

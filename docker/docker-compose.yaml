@@ -53,6 +53,45 @@ services:
       args:
         RMW_IMPL: zenoh
 
+  # Marshal (unravel.org) as the message format: the chain hop carries a Marshal message, built in
+  # place from the rosidl C struct and read in place by the receivers, over a Zenoh session using
+  # the same zenoh-c as rmw_zenoh. LatencyRecords still go through rmw_zenoh (router started in the
+  # container), so the only difference from the zenoh service is the chain hop. See
+  # src/latency_tests_marshal.
+  marshal:
+    <<: *common
+    image: latency_tests_marshal
+    entrypoint: ["/usr/local/bin/latency_zenoh_entrypoint.sh"]
+    environment:
+      - DISPLAY
+      - LATENCY_TRANSPORT=marshal
+      - MARSHAL_READ=inplace
+      - LATENCY_TRANSPORT_LABEL=marshal_zenoh_inplace
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      network: host
+      args:
+        RMW_IMPL: marshal
+
+  # As marshal, but receivers decode every message into the rosidl C struct (what an RMW hands to
+  # a subscription callback) instead of using it in place.
+  marshal_copy:
+    <<: *common
+    image: latency_tests_marshal
+    entrypoint: ["/usr/local/bin/latency_zenoh_entrypoint.sh"]
+    environment:
+      - DISPLAY
+      - LATENCY_TRANSPORT=marshal
+      - MARSHAL_READ=copy
+      - LATENCY_TRANSPORT_LABEL=marshal_zenoh_copy
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      network: host
+      args:
+        RMW_IMPL: marshal
+
   # Eclipse iceoryx v1 — shared-memory DDS transport. Requires a RouDi daemon
   # running inside the container before the ROS launch.
   iceoryx:

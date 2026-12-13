@@ -5,14 +5,14 @@ FROM ros:${ROS_DISTRO}-ros-base
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
-# RMW selector: one of cyclonedds, fastdds, zenoh, iceoryx2, agnocast
+# RMW selector: one of cyclonedds, fastdds, zenoh, marshal, iceoryx2, agnocast
 ARG RMW_IMPL=cyclonedds
 ENV RMW_IMPL=${RMW_IMPL}
 
 # Install the selected RMW and export RMW_IMPLEMENTATION via /etc/profile.d
-COPY docker/rmw/${RMW_IMPL}.sh /tmp/install_rmw.sh
-RUN chmod +x /tmp/install_rmw.sh \
- && /tmp/install_rmw.sh \
+COPY docker/rmw /tmp/rmw
+RUN chmod +x /tmp/rmw/*.sh \
+ && /tmp/rmw/${RMW_IMPL}.sh \
  && rm -rf /var/lib/apt/lists/*
 
 # Increase kernel network buffers (helps loopback DDS transports)
@@ -22,13 +22,19 @@ RUN echo 'net.core.rmem_max=2147483647'     >> /etc/sysctl.conf \
 # Build the workspace
 COPY src /ros2_ws/src
 WORKDIR /ros2_ws
+# The Marshal transport (src/marshal, src/latency_tests_marshal) is only built into the marshal image.
+RUN if [ "${RMW_IMPL}" = "marshal" ]; then \
+        echo "-DMARSHAL_BUILD_TESTS=OFF" > /tmp/extra_cmake_args; \
+    else \
+        rm -rf src/marshal src/latency_tests_marshal && : > /tmp/extra_cmake_args; \
+    fi
 RUN source /opt/ros/${ROS_DISTRO}/setup.bash \
  && rosdep update \
  && rosdep install -i --from-path src --rosdistro ${ROS_DISTRO} -y \
  && JOBS=$(( $(nproc) / 2 > 0 ? $(nproc) / 2 : 1 )) \
  && MAKEFLAGS="-j${JOBS}" colcon build --symlink-install \
         --parallel-workers "${JOBS}" \
-        --cmake-args -DCMAKE_BUILD_TYPE=Release \
+        --cmake-args -DCMAKE_BUILD_TYPE=Release $(cat /tmp/extra_cmake_args) \
  && echo 'source /opt/ros/${ROS_DISTRO}/setup.bash' >> /root/.bashrc \
  && echo 'source /ros2_ws/install/setup.bash'       >> /root/.bashrc \
  && echo 'source /ros2_ws/install/setup.bash'       >> /ros_entrypoint.sh

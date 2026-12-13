@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>latency_tests_marshal</name>
+  <version>0.0.1</version>
+  <description>Marshal transport for the latency pipeline: the chain hop carries a Marshal message (schema generated from rosidl introspection) over Zenoh instead of a CDR message through the RMW</description>
+  <maintainer email="user@example.com">user</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>rmw</depend>
+  <depend>rosidl_runtime_c</depend>
+  <depend>rosidl_runtime_cpp</depend>
+  <depend>rosidl_typesupport_c</depend>
+  <depend>rosidl_typesupport_introspection_c</depend>
+  <depend>latency_tests</depend>
+  <depend>latency_tests_msgs</depend>
+  <depend>marshal</depend>
+  <depend>zenoh_cpp_vendor</depend>
+
+  <depend>std_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

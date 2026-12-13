@@ -15,7 +15,8 @@
 #
 # Any axis can be overridden via environment variable. Space-separated.
 # Default list for RMW covers the four Tier 1 middlewares that "just work"
-# on Kilted; exploratory services (iceoryx, iceoryx2, agnocast) are opt-in
+# on Kilted, plus the Marshal message-format services (marshal, marshal_copy);
+# exploratory services (iceoryx, iceoryx2, agnocast) are opt-in
 # via explicit MATRIX_RMWS.
 set -euo pipefail
 
@@ -23,7 +24,7 @@ set -euo pipefail
 # Matrix definition. Every axis is a space-separated list — edit inline or
 # override from the environment. The cartesian product is executed in order.
 # -----------------------------------------------------------------------------
-MATRIX_RMWS="${MATRIX_RMWS:-cyclonedds fastdds fastdds_dynamic zenoh ipc}"
+MATRIX_RMWS="${MATRIX_RMWS:-cyclonedds fastdds fastdds_dynamic zenoh ipc marshal marshal_copy}"
 MATRIX_MESSAGES="${MATRIX_MESSAGES:-std_msgs/Float64 geometry_msgs/TransformStamped sensor_msgs/PointCloud2}"
 MATRIX_PAYLOADS="${MATRIX_PAYLOADS:-1048576}"
 MATRIX_NODES="${MATRIX_NODES:-2}"
@@ -55,6 +56,8 @@ total=0
 for svc_ in $MATRIX_RMWS; do
     if [[ "$svc_" == "ipc" ]]; then
         ipcs_count="true"
+    elif [[ "$svc_" == marshal* ]]; then
+        ipcs_count="false"
     else
         ipcs_count="$MATRIX_IPCS"
     fi
@@ -88,9 +91,12 @@ for svc in $MATRIX_RMWS; do
     fi
 
     # The dedicated 'ipc' service always uses zero-copy intra-process comms.
+    # The marshal services bypass the RMW for the chain hop, so intra-process does not apply.
     # DDS services iterate over MATRIX_IPCS (default: false only).
     if [[ "$svc" == "ipc" ]]; then
         ipc_values="true"
+    elif [[ "$svc" == marshal* ]]; then
+        ipc_values="false"
     else
         ipc_values="$MATRIX_IPCS"
     fi
