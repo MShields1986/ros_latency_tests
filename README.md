@@ -44,8 +44,13 @@ The plots below shows a single hop pub → sub latency for:
 - sensor_msgs/PointCloud2 at 1 MB
 
 DDS choices of cyclonedds, fastdds, fastdds_dynamic, and zenoh are compared against rclcpp zero-copy intra-process communication (the `ipc` service).
+Newer runs also include the Marshal message format over Zenoh (`marshal_zenoh_inplace` / `marshal_zenoh_copy`, see [Marshal](#marshal)).
 Transmission rates were 20 Hz and data was collected for 600 seconds in all cases.
 Each plot is for a different Linux kernel.
+
+**6.8.0-149-generic** (includes zero-copy IPC and Marshal comparison)
+
+<img src="img/violin_all_6.8.0-149-generic.png" width=80% height=80%>
 
 **7.0.0-29-generic** (includes zero-copy IPC comparison)
 
@@ -233,14 +238,15 @@ Notes:
 - **Shared memory:** all nodes run in one container process and share one Zenoh session, so samples
   are delivered locally by reference, both here and in the `zenoh` service, where `rmw_zenoh`'s shared
   memory is disabled by default anyway. Shared memory would only matter for nodes in separate processes.
-- **Record drops:** the Marshal services sometimes lose a few `LatencyRecord`s (0–4 out of 600 in
-  30 s runs at 20 Hz, from any node), which show up as `dropped` in the summary. Over the same runs the
-  `zenoh` service lost none. The Marshal chain itself delivered every message; the records are lost
-  on the `rmw_zenoh` records path (KeepLast, so Zenoh may drop them) to the collector process. The
-  likely cause is that the Marshal hop is short enough for all nodes to publish their records almost
-  at once. Raising `wait_before_drop` did not help. The records QoS is left identical to the RMW
-  nodes, because a blocking publish would sit on the forwarder's measured path. A lost record only
-  removes that sample.
+- **Record drops:** the Marshal services lose some `LatencyRecord`s, which show up as `dropped` in the
+  summary. In the 6.8.0-149 matrix above (600 s at 20 Hz, 12,004 messages per run) `marshal` lost 183
+  on Float64 (1.5%), 1 on TransformStamped and 0 on PointCloud2. `marshal_copy` lost 18, 6 and 0. Every
+  other service lost none. Debug counters showed the Marshal chain itself delivered every message: the
+  records are lost on the `rmw_zenoh` records path (KeepLast, so Zenoh may drop them) to the collector
+  process. The likely cause is that the Marshal hop is short enough for the nodes to publish their
+  records almost at once. Raising `wait_before_drop` did not help. The records QoS is left identical to
+  the RMW nodes, because a blocking publish would sit on the forwarder's measured path. A lost record
+  only removes that sample.
 - **Scope:** this measures the format inside an otherwise RMW-like path. It is not a full RMW:
   QoS is KeepLast(100) only, and there is no graph or discovery integration.
 
