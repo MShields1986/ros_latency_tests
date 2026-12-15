@@ -22,11 +22,11 @@ RUN echo 'net.core.rmem_max=2147483647'     >> /etc/sysctl.conf \
 # Build the workspace
 COPY src /ros2_ws/src
 WORKDIR /ros2_ws
-# Only the marshal image contains the Marshal transport (src/marshal, src/latency_tests_marshal).
+# Only the marshal image contains the Marshal library and transport. marshal.sh supplies the library.
 RUN if [ "${RMW_IMPL}" = "marshal" ]; then \
-        echo "-DMARSHAL_BUILD_TESTS=OFF" > /tmp/extra_cmake_args; \
+        mv /opt/marshal_src src/marshal && echo "-DMARSHAL_BUILD_TESTS=OFF" > /tmp/extra_cmake_args; \
     else \
-        rm -rf src/marshal src/latency_tests_marshal && : > /tmp/extra_cmake_args; \
+        rm -rf src/latency_tests_marshal && : > /tmp/extra_cmake_args; \
     fi
 RUN source /opt/ros/${ROS_DISTRO}/setup.bash \
  && rosdep update \

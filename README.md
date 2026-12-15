@@ -210,9 +210,13 @@ Note: `std_msgs` primitives have no `std_msgs/Header`, so they can't carry the `
 
 The `marshal` and `marshal_copy` services change the message format, and not the middleware. They compare CDR
 with [Marshal](https://unravel.org), a binary format by Eskil Steenberg. A Marshal message contains its own
-schema. The patched library is in `src/marshal`, and its README gives a list of the patches. The patches are also in
-[marshal_patches](https://github.com/MShields1986/marshal_patches). The transport code is in
-`src/latency_tests_marshal`.
+schema. The transport code is in `src/latency_tests_marshal`.
+
+This repository does not contain the Marshal library. The Docker build downloads
+[unravel.zip](https://unravel.org/unravel.zip) from the author and applies the patches from
+[marshal_patches](https://github.com/MShields1986/marshal_patches). The build stops if the zip file is not the release
+that the patches are for. If you build `latency_tests_marshal` without Docker, use the procedure in `marshal_patches`
+to put the library in your workspace.
 
 ```shell
 ./run_single.sh marshal
