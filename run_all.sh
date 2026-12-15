@@ -15,7 +15,7 @@
 #
 # Any axis can be overridden via environment variable. Space-separated.
 # Default list for RMW covers the four Tier 1 middlewares that "just work"
-# on Kilted, plus the Marshal message-format services (marshal, marshal_copy);
+# on Kilted, and the Marshal message format services (marshal, marshal_copy);
 # exploratory services (iceoryx, iceoryx2, agnocast) are opt-in
 # via explicit MATRIX_RMWS.
 set -euo pipefail
@@ -91,7 +91,7 @@ for svc in $MATRIX_RMWS; do
     fi
 
     # The dedicated 'ipc' service always uses zero-copy intra-process comms.
-    # The marshal services bypass the RMW for the chain hop, so intra-process does not apply.
+    # The marshal services do not use the RMW for the chain hop. Thus intra-process comms are always off.
     # DDS services iterate over MATRIX_IPCS (default: false only).
     if [[ "$svc" == "ipc" ]]; then
         ipc_values="true"

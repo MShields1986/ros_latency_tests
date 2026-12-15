@@ -22,7 +22,7 @@ RUN echo 'net.core.rmem_max=2147483647'     >> /etc/sysctl.conf \
 # Build the workspace
 COPY src /ros2_ws/src
 WORKDIR /ros2_ws
-# The Marshal transport (src/marshal, src/latency_tests_marshal) is only built into the marshal image.
+# Only the marshal image contains the Marshal transport (src/marshal, src/latency_tests_marshal).
 RUN if [ "${RMW_IMPL}" = "marshal" ]; then \
         echo "-DMARSHAL_BUILD_TESTS=OFF" > /tmp/extra_cmake_args; \
     else \

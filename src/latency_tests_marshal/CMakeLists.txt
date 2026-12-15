@@ -30,10 +30,11 @@ find_package(marshal REQUIRED)
 find_package(zenoh_cpp_vendor REQUIRED)
 find_package(zenohc REQUIRED)
 
-# Schema generator / checksum walks (C), shared with marshal_ros_compare.
+# Schema generator and checksum functions (C). rosmarshal.c and rosmarshal.h are identical copies of the
+# files in marshal_ros_compare/src, in the marshal_ros repository. Change them there, then copy them here.
 add_library(rosmarshal STATIC src/rosmarshal.c)
 set_target_properties(rosmarshal PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(rosmarshal PUBLIC include)
+target_include_directories(rosmarshal PUBLIC include PRIVATE include/latency_tests_marshal)
 target_link_libraries(rosmarshal marshal::marshal)
 ament_target_dependencies(rosmarshal rosidl_runtime_c rosidl_typesupport_introspection_c)
 

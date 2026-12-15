@@ -12,12 +12,13 @@ Launch arguments (all overridable from the CLI):
     warmup_s                   seconds before publisher starts
     duration_s                 seconds before the launch shuts itself down
     output_dir                 directory (inside container) to write CSVs into
-    transport                  "rmw" (default; chain hop through the RMW) or "marshal" (chain hop as
-                               a Marshal message over Zenoh, see latency_tests_marshal); defaults to
-                               the LATENCY_TRANSPORT environment variable
-    marshal_read               marshal only: "inplace" (receivers use the message in place) or "copy"
-                               (receivers decode it into the rosidl C struct, like an RMW); defaults
-                               to the MARSHAL_READ environment variable
+    transport                  "rmw" (each chain hop goes through the RMW) or "marshal" (each chain hop
+                               is a Marshal message through Zenoh, refer to latency_tests_marshal).
+                               The default is the LATENCY_TRANSPORT environment variable, or "rmw"
+    marshal_read               for marshal only: "inplace" (the receivers use the message in place and
+                               read only the header) or "copy" (the receivers decode the message into
+                               the rosidl C struct). The default is the MARSHAL_READ environment
+                               variable, or "inplace"
 """
 
 import datetime as _dt

@@ -1,11 +1,15 @@
-// Publisher / forwarder / subscriber for the Marshal transport. They mirror
-// latency_tests::LatencyPublisher/Forwarder/Subscriber (same parameters, same LatencyRecord
-// reporting, same header-based correlation) but carry the chain hop as a Marshal message over
-// Zenoh instead of through the RMW:
-//   publisher:  stamp the rosidl C message, build the Marshal message in a buffer, put it
-//   forwarder:  deliver (verify, optionally decode), record, republish the same bytes (no copy)
-//   subscriber: deliver (verify, optionally decode), record
-// "deliver" happens on an executor thread (SampleWaitable), as RMW subscription callbacks do.
+// Publisher, forwarder and subscriber for the Marshal transport. They have the same parameters, the
+// same LatencyRecord reports and the same header correlation as latency_tests::LatencyPublisher,
+// LatencyForwarder and LatencySubscriber. But each chain hop is a Marshal message through Zenoh, and
+// does not go through the RMW:
+//   publisher:  put the stamp in the rosidl C message, build the Marshal message in a buffer, send it
+//   forwarder:  deliver, record, publish the same bytes again (no copy)
+//   subscriber: deliver, record
+// The "deliver" step verifies the message. In copy mode, it also decodes the message. This step runs on
+// an executor thread (SampleWaitable), the same as the subscription callbacks of an RMW.
+//
+// CAUTION: in "inplace" mode, the receiver reads only the header. It does not read the payload. Thus the
+// result is the minimum latency, and not the latency of a subscriber that reads all the data.
 #pragma once
 
 #include <memory>
@@ -62,10 +66,10 @@ public:
         records_pub_ = this->create_publisher<latency_tests_msgs::msg::LatencyRecord>(
             records_topic_, detail::records_qos());
 
-        // Same template content as the RMW services, converted once to the rosidl C struct.
+        // Same template content as the RMW services. Convert it one time to the rosidl C struct.
         MsgT cpp_template;
         latency_tests::payload_traits<MsgT>::fill(cpp_template, static_cast<std::size_t>(requested_payload));
-        actual_payload_bytes_ = detail::cdr_size(cpp_template);  // reported like the RMW runs, so runs group together
+        actual_payload_bytes_ = detail::cdr_size(cpp_template);  // same value as the RMW runs, so that the plots put the runs in the same group
         c_msg_ = cpp_to_c_message(cpp_template, codec_);
         {
             auto [buf, len] = codec_.encode(c_msg_);
@@ -123,7 +127,7 @@ private:
     rclcpp::TimerBase::SharedPtr start_timer_, timer_;
 };
 
-// Shared by forwarder and subscriber.
+// Base class of the forwarder and the subscriber.
 template <typename MsgT>
 class MarshalReceiverNode : public rclcpp::Node
 {
@@ -211,7 +215,7 @@ public:
     }
 
 private:
-    // A Marshal message needs no re-encoding: forward the received bytes as they are.
+    // It is not necessary to encode a Marshal message again. Send the received bytes with no changes.
     void after_record(const z_loaned_sample_t * sample) override { pub_->put_shared(z_sample_payload(sample)); }
     std::string output_topic_;
     std::unique_ptr<ChainPublisher> pub_;

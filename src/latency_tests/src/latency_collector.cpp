@@ -137,7 +137,7 @@ LatencyCollector::LatencyCollector(const rclcpp::NodeOptions & options)
     const std::string records_topic =
         this->declare_parameter<std::string>("records_topic", "/latency/records");
 
-    // LATENCY_TRANSPORT_LABEL names runs whose chain hop bypasses the RMW (e.g. the marshal service).
+    // LATENCY_TRANSPORT_LABEL gives a name to runs where the chain hop does not use the RMW (for example, the marshal service).
     rmw_impl_ = env_or("LATENCY_TRANSPORT_LABEL", "");
     if (rmw_impl_.empty()) rmw_impl_ = env_or("RMW_IMPLEMENTATION", "unknown_rmw");
 

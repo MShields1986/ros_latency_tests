@@ -4,7 +4,7 @@
 
 #include "latency_tests_marshal/marshal_nodes.hpp"
 
-// Marshal counterpart of LATENCY_REGISTER_COMPONENTS. Produces component plugins:
+// Marshal equivalent of LATENCY_REGISTER_COMPONENTS. This macro makes these component plugins:
 //   latency_tests_marshal::MarshalPublisher_<TAG>
 //   latency_tests_marshal::MarshalForwarder_<TAG>
 //   latency_tests_marshal::MarshalSubscriber_<TAG>

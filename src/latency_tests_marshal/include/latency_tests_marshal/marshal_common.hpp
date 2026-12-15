@@ -1,8 +1,9 @@
-// Shared infrastructure for the Marshal transport: one Zenoh session per process (as rmw_zenoh
-// has one session per context), per-type Marshal codecs generated from rosidl introspection, the
-// one-off conversion of the C++ template message into its rosidl C struct, and an rclcpp Waitable
-// that hands received samples to the executor (like rmw_zenoh, so user callbacks run on executor
-// threads, not on Zenoh's).
+// Common code for the Marshal transport:
+// - One Zenoh session for each process. rmw_zenoh has one session for each context.
+// - A Marshal codec for each message type. The code generates it from rosidl introspection data.
+// - The conversion of the C++ template message into its rosidl C struct. This occurs one time only.
+// - An rclcpp Waitable that gives the received samples to the executor. Thus the user callbacks run
+//   on executor threads and not on Zenoh threads, the same as with rmw_zenoh.
 #pragma once
 
 #include <dlfcn.h>
@@ -37,8 +38,8 @@ namespace latency_tests_marshal
 {
 
 // --------------------------------------------------------------------------------------------
-// Zenoh session (process wide). All chain nodes live in one container process, so Zenoh delivers
-// samples locally, by reference, exactly as it does for rmw_zenoh's nodes in that process.
+// Zenoh session (one for the process). All chain nodes are in one container process. Thus Zenoh
+// delivers the samples locally, by reference. It does the same for the rmw_zenoh nodes in a process.
 // --------------------------------------------------------------------------------------------
 class ZenohSession
 {
@@ -75,7 +76,7 @@ private:
 };
 
 // --------------------------------------------------------------------------------------------
-// Type support lookup from the C++ message type ("pkg/msg/Type").
+// Find the type support from the C++ message type ("pkg/msg/Type").
 // --------------------------------------------------------------------------------------------
 inline const rosidl_message_type_support_t * load_c_typesupport(
     const std::string & full_name, const std::string & typesupport)
@@ -92,8 +93,9 @@ inline const rosidl_message_type_support_t * load_c_typesupport(
 }
 
 // --------------------------------------------------------------------------------------------
-// Per-type codec: Marshal schema generated from introspection (same generator as
-// marshal_ros_compare), layout/schema handles and both transforms.
+// Codec for one message type. It contains the Marshal schema, the layout and schema handles, and the
+// two transforms. The schema comes from introspection data, with the same generator as
+// marshal_ros_compare.
 // --------------------------------------------------------------------------------------------
 class MarshalCodec
 {
@@ -111,7 +113,7 @@ public:
         if (!layout_ || !schema_) throw std::runtime_error("latency_tests_marshal: Marshal rejected the schema for " + full_name);
         to_marshal_ = static_cast<MarshalInstructionCache *>(marshal_transform_create(layout_, schema_, TRUE, FALSE));
         to_c_ = static_cast<MarshalInstructionCache *>(marshal_transform_create(schema_, layout_, FALSE, TRUE));
-        // offset of a top-level std_msgs/Header member, for stamping and correlation
+        // offset of a top-level std_msgs/Header member, for the stamp and the correlation
         const auto * mm = static_cast<const rosidl_typesupport_introspection_c__MessageMembers *>(ts_intro_->data);
         for (uint32_t i = 0; i < mm->member_count_; ++i) {
             if (std::strcmp(mm->members_[i].name_, "header") == 0 &&
@@ -138,8 +140,9 @@ public:
     MarshalInstructionCache * to_c() const { return to_c_; }
     std::optional<size_t> header_offset() const { return header_offset_; }
 
-    // Build the Marshal message for c_msg into a fresh 64-byte aligned heap buffer sized from the
-    // previous message (one rebuild if it did not fit). Returns {buffer, bytes}; the caller owns it.
+    // Build the Marshal message for c_msg in a new heap buffer that has a 64-byte alignment. The last
+    // message gives the buffer size. If the message does not fit, build it one more time.
+    // Return {buffer, bytes}. The caller must free the buffer.
     std::pair<uint8_t *, size_t> encode(const void * c_msg)
     {
         if (est_size_ == 0) est_size_ = marshal_handle_in_buffer_min_size(schema_) + MARSHAL_INBUFFER_MIN_PAD;
@@ -177,8 +180,8 @@ private:
     size_t est_size_{0};
 };
 
-// The rosidl C struct for the same content as a C++ message: serialize the C++ message with the
-// active RMW and deserialize it into the C type support (done once, at startup).
+// Make the rosidl C struct that has the same content as a C++ message. The active RMW serializes the
+// C++ message, then deserializes it into the C type support. This occurs one time, at the start.
 template <typename MsgT>
 void * cpp_to_c_message(const MsgT & cpp, const MarshalCodec & codec)
 {
@@ -189,7 +192,7 @@ void * cpp_to_c_message(const MsgT & cpp, const MarshalCodec & codec)
         ser.serialize_message(&cpp, &probe);
         cap = probe.size() + 64;
     }
-    // Serializers leave alignment padding uninitialised: zero both buffers so the bytes compare.
+    // Serializers do not initialize the alignment pads. Set the two buffers to zero before the comparison.
     rclcpp::SerializedMessage bytes(cap);
     std::memset(bytes.get_rcl_serialized_message().buffer, 0, cap);
     ser.serialize_message(&cpp, &bytes);
@@ -198,7 +201,7 @@ void * cpp_to_c_message(const MsgT & cpp, const MarshalCodec & codec)
         rosmarshal_msg_destroy(codec.ts_intro(), c_msg);
         throw std::runtime_error("latency_tests_marshal: rmw_deserialize into the C message failed");
     }
-    // check: the C message serializes to the same bytes as the C++ one
+    // make sure that the C message and the C++ message serialize to the same bytes
     rcutils_uint8_array_t check = rmw_get_zero_initialized_serialized_message();
     rcutils_allocator_t alloc = rcutils_get_default_allocator();
     rmw_serialized_message_init(&check, cap, &alloc);
@@ -216,7 +219,7 @@ void * cpp_to_c_message(const MsgT & cpp, const MarshalCodec & codec)
     return c_msg;
 }
 
-// Header stamp/correlation on the C message (same convention as payload_traits).
+// Set the stamp and the correlation in the header of the C message (same method as payload_traits).
 inline void set_c_header(const MarshalCodec & codec, void * c_msg, const rclcpp::Time & t,
                          const std::string & pipeline_id, uint64_t seq)
 {
@@ -244,7 +247,7 @@ inline std::optional<uint64_t> seq_from_frame(const char * f)
     if (end == colon + 1) return std::nullopt;
     return static_cast<uint64_t>(v);
 }
-// Read the header in place from a Marshal message.
+// Read the header directly from a Marshal message.
 inline Correlation correlation_in_place(const MarshalCodec & codec, MarshalHandleHeader * h)
 {
     Correlation c;
@@ -270,7 +273,7 @@ inline Correlation correlation_from_c(const MarshalCodec & codec, const void * c
 }
 
 // --------------------------------------------------------------------------------------------
-// Waitable: Zenoh callback -> bounded queue -> guard condition -> executor thread.
+// Waitable: Zenoh callback -> queue with a maximum size -> guard condition -> executor thread.
 // --------------------------------------------------------------------------------------------
 class SampleWaitable : public rclcpp::Waitable
 {
@@ -286,7 +289,7 @@ public:
         for (auto & s : queue_) z_drop(z_move(s));
     }
 
-    // Called on a Zenoh thread.
+    // Zenoh calls this function on a Zenoh thread.
     void push(const z_loaned_sample_t * sample)
     {
         {
@@ -346,7 +349,7 @@ private:
     std::deque<z_owned_sample_t> queue_;
 };
 
-// A Zenoh subscriber feeding a SampleWaitable registered with the node.
+// A Zenoh subscriber that puts samples into a SampleWaitable. The node contains the SampleWaitable.
 class ChainSubscription
 {
 public:
@@ -384,14 +387,14 @@ public:
         }
     }
     ~ChainPublisher() { z_drop(z_move(pub_)); }
-    // Takes ownership of buf (freed by Zenoh when the last reference is dropped).
+    // This function becomes the owner of buf. Zenoh frees buf when there are no more references.
     void put_owned(uint8_t * buf, size_t len)
     {
         z_owned_bytes_t payload;
         z_bytes_from_buf(&payload, buf, len, [](void * data, void *) { std::free(data); }, nullptr);
         z_publisher_put(z_loan(pub_), z_move(payload), nullptr);
     }
-    // Republish received bytes without copying (shares the buffer).
+    // Publish the received bytes again. This does not copy them, because the messages share the buffer.
     void put_shared(const z_loaned_bytes_t * bytes)
     {
         z_owned_bytes_t payload;
@@ -404,7 +407,7 @@ private:
     z_owned_publisher_t pub_;
 };
 
-// Contiguous view of a received payload (local delivery: the publisher's buffer).
+// Contiguous view of a received payload. For local delivery, this is the buffer of the publisher.
 struct PayloadView
 {
     const uint8_t * data{nullptr};
@@ -437,9 +440,9 @@ inline ReadMode parse_read_mode(const std::string & s)
     throw std::runtime_error("latency_tests_marshal: marshal_read must be 'inplace' or 'copy', got '" + s + "'");
 }
 
-// Receive-side delivery shared by forwarder and subscriber: attach a verified static handle over
-// the received bytes (in place), or additionally decode into a rosidl C message (copy), which is
-// what an RMW does before the user callback. Returns the correlation read from the message.
+// Code that the forwarder and the subscriber use to receive a message. It puts a verified static handle
+// on the received bytes (in place). In copy mode, it also decodes the message into a rosidl C message.
+// An RMW does the same before the user callback. The code returns the correlation from the message.
 class Receiver
 {
 public:
@@ -451,7 +454,7 @@ public:
     Receiver(const Receiver &) = delete;
     Receiver & operator=(const Receiver &) = delete;
 
-    // Returns false if the message failed verification / decoding.
+    // Return false if the verification or the decode step was not successful.
     bool deliver(const uint8_t * data, size_t len, Correlation & out)
     {
         MarshalHandleHeader stack;
@@ -466,7 +469,7 @@ public:
         decoded_ = true;
         return true;
     }
-    // Free what the copy decode allocated (after the callback, as an RMW frees the message then).
+    // Free the memory of the decoded copy. Call this after the callback, when an RMW also frees the message.
     void release()
     {
         if (decoded_) rosmarshal_msg_fini_keep(codec_.ts_intro(), c_msg_);

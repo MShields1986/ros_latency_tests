@@ -3,7 +3,7 @@
 <package format="3">
   <name>latency_tests_marshal</name>
   <version>0.0.1</version>
-  <description>Marshal transport for the latency pipeline: the chain hop carries a Marshal message (schema generated from rosidl introspection) over Zenoh instead of a CDR message through the RMW</description>
+  <description>Marshal transport for the latency pipeline. Each chain hop is a Marshal message through Zenoh, and not a CDR message through the RMW. The schema comes from rosidl introspection data.</description>
   <maintainer email="user@example.com">user</maintainer>
   <license>MIT</license>
 

@@ -44,7 +44,8 @@ The plots below shows a single hop pub → sub latency for:
 - sensor_msgs/PointCloud2 at 1 MB
 
 DDS choices of cyclonedds, fastdds, fastdds_dynamic, and zenoh are compared against rclcpp zero-copy intra-process communication (the `ipc` service).
-Newer runs also include the Marshal message format over Zenoh (`marshal_zenoh_inplace` / `marshal_zenoh_copy`, see [Marshal](#marshal)).
+The 6.8.0-149 runs also include the Marshal message format through Zenoh (`marshal_zenoh_inplace` and `marshal_zenoh_copy`).
+The `marshal_zenoh_inplace` receivers read only the message header, thus this result is a minimum latency. Refer to [Marshal](#marshal).
 Transmission rates were 20 Hz and data was collected for 600 seconds in all cases.
 Each plot is for a different Linux kernel.
 
@@ -117,8 +118,8 @@ docker compose -f docker/docker-compose.yaml run --rm cyclonedds \
 | `use_intra_process_comms` | `false`                        | enable rclcpp zero-copy IPC on every chain node (publisher uses `unique_ptr`+`move`); recorded in CSV and the plot label |
 | `warmup_s`                | `10.0`                         | delay before the publisher starts |
 | `duration_s`              | `600.0`                        | seconds before the launch shuts itself down |
-| `transport`               | `$LATENCY_TRANSPORT` or `rmw`  | `marshal` carries the chain hop as a Marshal message over Zenoh (set by the `marshal*` services) |
-| `marshal_read`            | `$MARSHAL_READ` or `inplace`   | Marshal receivers: `inplace` uses the message in place, `copy` decodes it into the rosidl C struct |
+| `transport`               | `$LATENCY_TRANSPORT` or `rmw`  | `marshal` sends each chain hop as a Marshal message through Zenoh. The `marshal*` services set this value. |
+| `marshal_read`            | `$MARSHAL_READ` or `inplace`   | For Marshal receivers only. `inplace` uses the message in place. `copy` decodes it into the rosidl C struct. |
 
 Supported `message_type` values come from `src/latency_tests/launch/latency_pipeline.launch.py` (`_TYPE_TAGS`).
 Adding a new one is one `.cpp` line in `src/latency_tests/src/components/` plus the tag in that map.
@@ -157,8 +158,8 @@ When every axis is a single value, the matrix collapses to a single run.
 | `fastdds_dynamic` | `rmw_fastrtps_dynamic_cpp` | ✅ |
 | `zenoh` | `rmw_zenoh_cpp` | ✅ (router started in container) |
 | `ipc` | rclcpp zero-copy intra-process (CycloneDDS installed but not exercised) | ✅ |
-| `marshal` | Marshal message format over Zenoh, received in place (records via `rmw_zenoh_cpp`) | ✅ see [Marshal](#marshal) |
-| `marshal_copy` | as `marshal`, receivers decode into the rosidl C struct | ✅ see [Marshal](#marshal) |
+| `marshal` | Marshal message format through Zenoh, used in place (`rmw_zenoh_cpp` sends the records) | ✅ refer to [Marshal](#marshal) |
+| `marshal_copy` | Same as `marshal`, but the receivers decode the message into the rosidl C struct | ✅ refer to [Marshal](#marshal) |
 | `iceoryx` | `rmw_iceoryx_cpp` (v1) | ⚠ exploratory |
 | `iceoryx2` | — | 🚧 placeholder, not implemented |
 | `agnocast` | — | 🚧 placeholder, not implemented |
@@ -207,46 +208,60 @@ Note: `std_msgs` primitives have no `std_msgs/Header`, so they can't carry the `
 
 ## Marshal
 
-The `marshal` and `marshal_copy` services swap the message *format*, not the middleware. They test
-[Marshal](https://unravel.org), Eskil Steenberg's self-describing binary format, as an alternative
-to CDR for the chain hop. The patched library is vendored in `src/marshal`; its README lists the
-patches. The transport code is in `src/latency_tests_marshal`.
+The `marshal` and `marshal_copy` services change the message format, and not the middleware. They compare CDR
+with [Marshal](https://unravel.org), a binary format by Eskil Steenberg. A Marshal message contains its own
+schema. The patched library is in `src/marshal`, and its README gives a list of the patches. The patches are also in
+[marshal_patches](https://github.com/MShields1986/marshal_patches). The transport code is in
+`src/latency_tests_marshal`.
 
 ```shell
 ./run_single.sh marshal
 MATRIX_RMWS="zenoh marshal marshal_copy" ./run_all.sh
 ```
 
-What differs from the `zenoh` service:
+**CAUTION:** Be careful when you compare `marshal` with the other services. The `marshal` receivers verify the
+message, but they read only its header. They do not read the payload. The RMW services always deserialize the full
+message. Thus the `marshal` result is the minimum latency. A subscriber that reads all the data has a higher latency.
+
+These are the differences between the services:
 
 | | `zenoh` | `marshal` / `marshal_copy` |
 |---|---|---|
-| chain hop | `rmw_zenoh_cpp`: CDR serialize → Zenoh → CDR deserialize into the C++ message | publisher builds a Marshal message straight into a buffer; Zenoh session (same zenoh-c 1.10 as `rmw_zenoh_cpp`) → receiver verifies and uses it in place (`marshal`) or decodes it into the rosidl C struct (`marshal_copy`) |
-| message content | `payload_traits<T>::fill` | the same filled C++ message, converted once to the rosidl C struct |
-| schema | rosidl typesupport | generated at startup from `rosidl_typesupport_introspection_c` |
-| correlation | `header.stamp` + `header.frame_id = pipeline:seq` set per message | the same fields, set per message and read back from the Marshal message |
-| callback thread | executor (sample handed over from Zenoh) | executor (sample handed over from Zenoh via an `rclcpp::Waitable`) |
-| forwarders | deserialize, copy, re-serialize | forward the received bytes unchanged (a Marshal message needs no re-encoding) |
+| chain hop | `rmw_zenoh_cpp` serializes to CDR, sends the bytes through Zenoh, and deserializes them into the C++ message. | The publisher builds the Marshal message directly in a buffer. A Zenoh session sends it (same zenoh-c 1.10 as `rmw_zenoh_cpp`). The receiver verifies the message. Then it uses the message in place (`marshal`), or decodes it into the rosidl C struct (`marshal_copy`). |
+| message content | `payload_traits<T>::fill` | The same C++ message, converted one time to the rosidl C struct. |
+| schema | rosidl typesupport | Generated at the start from `rosidl_typesupport_introspection_c`. |
+| correlation | `header.stamp` and `header.frame_id = pipeline:seq`, set for each message | The same fields, set for each message. The receiver reads them from the Marshal message. |
+| callback thread | Executor thread. Zenoh gives the sample to the executor. | Executor thread. Zenoh gives the sample to the executor through an `rclcpp::Waitable`. |
+| forwarders | Deserialize, copy, and serialize again. | Send the received bytes with no changes. |
 | `LatencyRecord`s | `rmw_zenoh_cpp` | `rmw_zenoh_cpp` (same router entrypoint) |
 
 Notes:
 
-- **Payload size:** `payload_bytes` in the CSV is the CDR size of the message, so the Marshal runs
-  group with the RMW runs. The Marshal size is logged by the publisher at startup. It is the CDR size
-  plus a self-describing schema header of 0.1–1.5 KB, and 1.6–2.4× the CDR size for messages made of
-  many small strings and structs.
-- **Shared memory:** all nodes run in one container process and share one Zenoh session, so samples
-  are delivered locally by reference, both here and in the `zenoh` service, where `rmw_zenoh`'s shared
-  memory is disabled by default anyway. Shared memory would only matter for nodes in separate processes.
-- **Record drops:** the Marshal services lose some `LatencyRecord`s, which show up as `dropped` in the
-  summary. In the 6.8.0-149 matrix above (600 s at 20 Hz, 12,004 messages per run) `marshal` lost 183
-  on Float64 (1.5%), 1 on TransformStamped and 0 on PointCloud2. `marshal_copy` lost 18, 6 and 0. Every
-  other service lost none. Debug counters showed the Marshal chain itself delivered every message: the
-  records are lost on the `rmw_zenoh` records path (KeepLast, so Zenoh may drop them) to the collector
-  process. The likely cause is that the Marshal hop is short enough for the nodes to publish their
-  records almost at once. Raising `wait_before_drop` did not help. The records QoS is left identical to
-  the RMW nodes, because a blocking publish would sit on the forwarder's measured path. A lost record
-  only removes that sample.
-- **Scope:** this measures the format inside an otherwise RMW-like path. It is not a full RMW:
-  QoS is KeepLast(100) only, and there is no graph or discovery integration.
+- **Payload size:** `payload_bytes` in the CSV file is the CDR size of the message. Thus the plots put the Marshal
+  runs and the RMW runs in the same group. The publisher writes the Marshal size to the log at the start. These are
+  the sizes for the messages in the plot:
 
+  | message | CDR | Marshal |
+  |---|---:|---:|
+  | Float64 | 12 B | 54 B |
+  | TransformStamped | 84 B | 692 B |
+  | PointCloud2 (1 MB) | 1,048,681 B | 1,049,409 B |
+
+- **Shared memory:** all nodes are in one container process and use one Zenoh session. Thus Zenoh delivers the
+  samples locally, by reference. This is also true for the `zenoh` service. Its shared memory function is off by
+  default. Shared memory is important only if the nodes are in different processes.
+- **Lost records:** the Marshal services lose some `LatencyRecord`s. The summary shows them as `dropped`. The table
+  gives the number of lost records in the 6.8.0-149 runs, from approximately 12,000 messages in each run:
+
+  | service | Float64 | TransformStamped | PointCloud2 |
+  |---|---:|---:|---:|
+  | `marshal` | 183 | 1 | 0 |
+  | `marshal_copy` | 18 | 6 | 0 |
+  | all other services | 0 | 0 | 0 |
+
+  We do not know the cause. In 30-second test runs, counters showed that the Marshal chain delivered all messages,
+  and that only the records were lost. We did not use these counters in the 600-second runs. An increase of the
+  Zenoh `wait_before_drop` value did not correct the problem. KeepAll QoS for the records also did not correct it.
+  If a record is lost, the results do not include that sample.
+- **Limits:** this transport is not a full RMW. It has only KeepLast(100) QoS. It does not have graph or discovery
+  functions.

@@ -190,7 +190,7 @@ install(DIRECTORY include/
   DESTINATION include
 )
 
-# Lets latency_tests_marshal reuse payload_traits.
+# latency_tests_marshal uses payload_traits from this package.
 ament_export_include_directories(include)
 
 ament_package()
